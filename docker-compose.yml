@@ -1,0 +1,72 @@
+services:
+  dind:
+    image: docker:27-dind
+    container_name: azp-dind
+    platform: linux/arm64
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command: ["--host=tcp://0.0.0.0:2375"]
+    networks: [azp-net]
+    pids_limit: -1
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 65535
+        hard: 1048576
+    volumes:
+      - dind-data:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  binfmt-init:
+    image: docker:27-cli
+    container_name: azp-binfmt-init
+    platform: linux/arm64
+    depends_on:
+      dind:
+        condition: service_healthy
+    environment:
+      DOCKER_HOST: tcp://dind:2375
+    networks: [azp-net]
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - docker run --privileged --rm tonistiigi/binfmt --install amd64
+
+  agent:
+    build:
+      context: .
+      platforms:
+        - linux/amd64
+    platform: linux/amd64
+    container_name: azp-agent
+    restart: unless-stopped
+    depends_on:
+      dind:
+        condition: service_healthy
+      binfmt-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      DOCKER_HOST: tcp://dind:2375
+      DOCKER_DEFAULT_PLATFORM: linux/amd64
+    networks: [azp-net]
+    volumes:
+      - agent-work:/azp/agent/_work
+      - tool-cache:/opt/hostedtoolcache
+
+networks:
+  azp-net:
+    driver: bridge
+
+volumes:
+  dind-data:
+  agent-work:
+  tool-cache:
+
